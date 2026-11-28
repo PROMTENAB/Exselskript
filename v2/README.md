@@ -20,6 +20,26 @@ Den nya rapporten visar Återbruk i projekt i kolumn F. Procent och beräknade
 återbruksmängder visas inte. Rapportval!B26 ska vara 1; nivå 2–3 är inte implementerade.
 En procentnolla betyder aldrig automatiskt NEJ eller kassering.
 
+## Litteraval och summering
+
+Kör **VisaLitteraval** (Alt+F8) för att visa alla littera och antalet giltiga
+objekt per littera före rapportfiltrering. Kryssa i **Uteslut** och kör
+**UppdateraRapporter**. Valet gäller exakt littera i Sammanställning och
+Summering. Delområdesrapporterna följer sina ordinarie filter. Befintliga val
+sparas i bladet. Nya littera läggs till vid uppdatering och tidigare littera
+som saknas i underlaget visar antal noll. **InstalleraKnappar** lägger även en
+knapp för litteraval på Rapportval.
+
+I **Summera som** kan flera littera få samma benämning, exempelvis SMG1, SMG2
+och SMG1-1 som SMG. Summeringen grupperar per benämning och referensområde
+om rådata har kolumnen Återbruksplan (referensområde), Referensområde eller
+Återbruksplan. Mängder summeras i respektive objekts rapportenhet. Vid olika
+skick eller kommentarer i en grupp visas Varierande i den kolumnen.
+
+Rapporternas objektrader får fyllnadsfärg vid uppdatering. Kasseras (även
+Kasserass) visas i rött, skador (kan lagas) i orange, ok i ljust grönt och
+Nyskick i en starkare grön nyans.
+
 ## Regler på samma flik
 
 De ursprungliga reglerna är bevarade överst som referens. Makrot använder dessa nya tabeller:

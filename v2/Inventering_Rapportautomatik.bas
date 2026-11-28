@@ -25,6 +25,7 @@ Private Const GENERATED_PREFIX As String = "OMR - "
 Private Const LIVE_LAST_ROW As Long = 2000
 Private mOutput() As Variant, mFormula() As Boolean, mRowType() As Long
 Private mRaw As Variant, mRules As Variant
+Private mOmittedLittera As Object, mSummaryNames As Object
 Private mPhotoJobs As Collection
 Private mRulesByRow As Object, mUnits() As String
 Private mHeadingOrder As Object
@@ -57,6 +58,10 @@ Public Sub InstalleraKnappar()
         .Line.Visible = 0
         .TextFrame.Characters.Font.Color = RGB(255, 255, 255)
     End With
+    Set S = ws.Shapes.AddShape(5, ws.Range("H10").Left, ws.Range("H10").Top, 205, 36)
+    S.Name = "InventeringBtn_Litteraval"
+    S.TextFrame.Characters.Text = "Välj littera att utesluta"
+    S.OnAction = "VisaLitteraval"
     Set ws = ThisWorkbook.Worksheets(SHEET_RULES)
     For i = ws.Shapes.Count To 1 Step -1
         If Left$(ws.Shapes(i).Name, Len("InventeringRule_")) = "InventeringRule_" Then ws.Shapes(i).Delete
@@ -194,6 +199,7 @@ Private Sub PrepareReportData()
             If Excluded(ThisWorkbook.Worksheets(SHEET_RAW), i) Then VIssue "Filtrerat", "Info", i, "Uteslutet enligt Rapportval."
         End If
     Next i
+    LoadLitteraChoices
     VBuildCalc
     VControl
     Set tmpl = ThisWorkbook.Worksheets("Rapportmall")
@@ -386,6 +392,9 @@ Private Sub FlushReport(ByVal ws As Worksheet, ByVal lastRow As Long, ByVal phot
             End If
         Next c
     Next t
+    For r = 1 To lastRow
+        If mRowType(r) = 12 Or mRowType(r) = 14 Then ColorConditionRow ws.Cells(r, 1).Resize(1, 12), mOutput(r, 8)
+    Next r
     LoggaTid "  Formatering", tick
     For Each job In mPhotoJobs
         Set photoRows = job(1)
@@ -698,7 +707,7 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
         area = S(mRaw(i, 3))
         If Len(area) = 0 Then area = "Utan delområde"
         If Len(areaFilter) = 0 Or StrComp(area, areaFilter, vbTextCompare) = 0 Then
-            If Not Excluded(raw, i) Then
+            If Not Excluded(raw, i) And (Len(areaFilter) > 0 Or Not mOmittedLittera.Exists(VNorm(mRaw(i, 1)))) Then
                 lit = S(mRaw(i, 1))
                 mat = S(mRaw(i, 2))
                 condition = S(mRaw(i, 4))
@@ -768,10 +777,10 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
         CopyTemplateRow outputSheet, pos, 12
         mFormula(pos, 1) = False: mOutput(pos, 1) = CStr(info(3))
         mFormula(pos, 2) = False: mOutput(pos, 2) = CStr(info(4))
-        firstCondition = S(mRaw(CLng(rows(1)), 4))
+        firstCondition = ReportCondition(mRaw(CLng(rows(1)), 4))
         sameCondition = True
         For Each checkRow In rows
-            If StrComp(firstCondition, S(mRaw(CLng(checkRow), 4)), vbTextCompare) <> 0 Then sameCondition = False
+            If StrComp(firstCondition, ReportCondition(mRaw(CLng(checkRow), 4)), vbTextCompare) <> 0 Then sameCondition = False
         Next checkRow
         If sameCondition Then
             mFormula(pos, 8) = False: mOutput(pos, 8) = firstCondition
@@ -817,7 +826,7 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
                 End Select
                 mFormula(pos, 1) = False: mOutput(pos, 1) = "  >> " & S(mRaw(rawRow, 1))
                 mFormula(pos, 2) = False: mOutput(pos, 2) = S(mRaw(rawRow, 2))
-                mFormula(pos, 8) = False: mOutput(pos, 8) = S(mRaw(rawRow, 4))
+                mFormula(pos, 8) = False: mOutput(pos, 8) = ReportCondition(mRaw(rawRow, 4))
                 mFormula(pos, 9) = False: mOutput(pos, 9) = S(mRaw(rawRow, 5))
                 mFormula(pos, 11) = False: mOutput(pos, 11) = S(mRaw(rawRow, 3))
                 mFormula(pos, 12) = False: mOutput(pos, 12) = mRaw(rawRow, 8)
@@ -865,6 +874,7 @@ End Sub
 
 Public Sub UppdateraRapporter()
     Dim oldCalc As XlCalculation, i As Long, areaSheet As Worksheet, ws As Worksheet
+    Dim summarySheet As Worksheet
     Dim raw As Worksheet, areas As Object, names As Object, photos As Object
     Dim area As Variant, areaValue As String, name As String, generated As Long
     Dim stegTid As Double, totalTid As Double, oldEvents As Boolean
@@ -884,6 +894,8 @@ Public Sub UppdateraRapporter()
     Application.DisplayAlerts = False
     Application.Calculation = xlCalculationManual
     Application.EnableEvents = False
+    Set summarySheet = OutputSheet("Summering", Array("Benämning", "ANTAL", "AREA", "Löpmeter", _
+        "Skick", "Återbruksplan (referensområde)", "Kommentar"))
     PrepareReportData
     Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
     Set areas = CreateObject("Scripting.Dictionary")
@@ -918,6 +930,7 @@ Public Sub UppdateraRapporter()
     LoggaTid "Bildreferenser", stegTid
     Application.StatusBar = "Rapporter: bygger sammanställning..."
     RenderReport ws, "", photos
+    BuildSummary summarySheet
     LoggaTid "Bygga sammanställning", stegTid
     Set names = CreateObject("Scripting.Dictionary")
     For i = 1 To ThisWorkbook.Worksheets.count
@@ -1597,7 +1610,9 @@ Private Sub VBuildCalc()
                 vGroupAll(CStr(r)) = VGroupKey(r, "")
                 vGroupArea(CStr(r)) = VGroupKey(r, S(mRaw(r, 3)))
                 i = i + 1
-                data(i, 1) = mRaw(r, 8): data(i, 2) = VToken(vGroupAll(CStr(r))): data(i, 3) = VToken(vGroupArea(CStr(r)))
+                data(i, 1) = mRaw(r, 8)
+                If Not mOmittedLittera.Exists(VNorm(mRaw(r, 1))) Then data(i, 2) = VToken(vGroupAll(CStr(r)))
+                data(i, 3) = VToken(vGroupArea(CStr(r)))
                 data(i, 5) = vDecisions(CStr(r)): data(i, 6) = vRuleIDs(CStr(r)): data(i, 7) = r: data(i, 8) = mRaw(r, 3)
             End If
         End If
@@ -1728,4 +1743,181 @@ Private Sub VDescribeRules()
             Next lr
         End If
     Next lo
+End Sub
+
+Private Function OutputSheet(ByVal sheetName As String, ByVal headers As Variant) As Worksheet
+    Dim ws As Worksheet, c As Long
+    Set ws = VSheet(sheetName)
+    If Application.CountA(ws.UsedRange) = 0 Then
+        ws.Cells(1, 1).Resize(1, UBound(headers) + 1).Value = headers
+        ws.Cells(1, 1).Resize(1, UBound(headers) + 1).Font.Bold = True
+    Else
+        For c = 0 To UBound(headers)
+            If S(ws.Cells(1, c + 1).Value2) <> headers(c) Then
+                Err.Raise vbObjectError + 351, , "Bladet " & sheetName & " innehåller andra uppgifter. Byt namn på det och kör igen."
+            End If
+        Next c
+    End If
+    Set OutputSheet = ws
+End Function
+
+Private Function DefaultSummaryName(ByVal lit As String) As String
+    Select Case VNorm(lit)
+        Case "SMG1", "SMG2", "SMG1-1": DefaultSummaryName = "SMG"
+        Case "KS1-0", "KS1": DefaultSummaryName = "KS1"
+        Case Else: DefaultSummaryName = lit
+    End Select
+End Function
+
+Private Sub LoadLitteraChoices()
+    Dim ws As Worksheet, counts As Object, sortValues As Object, rowByLit As Object
+    Dim labels As Object, lit As String, key As Variant, keys As Variant, r As Long, last As Long
+    Dim box As CheckBox, cell As Range, boxName As String
+    Set ws = OutputSheet("Litteraval", Array("Littera", "Uteslut", "Antal objekt", "Summera som"))
+    Set counts = CreateObject("Scripting.Dictionary")
+    Set sortValues = CreateObject("Scripting.Dictionary")
+    Set labels = CreateObject("Scripting.Dictionary")
+    Set rowByLit = CreateObject("Scripting.Dictionary")
+    Set mOmittedLittera = CreateObject("Scripting.Dictionary")
+    Set mSummaryNames = CreateObject("Scripting.Dictionary")
+    ws.Columns("A:D").ColumnWidth = 20
+    last = LastRowIn(ws, 3)
+    For r = 2 To last
+        lit = VNorm(ws.Cells(r, 1).Value2)
+        If rowByLit.Exists(lit) Then Err.Raise vbObjectError + 352, , "Dubblerad littera i Litteraval på rad " & r
+        rowByLit.Add lit, r
+    Next r
+    For r = 2 To mRawLast
+        If Not vSkip.Exists(CStr(r)) Then
+            lit = VNorm(mRaw(r, 1))
+            If Not counts.Exists(lit) Then
+                counts.Add lit, 0&
+                labels.Add lit, S(mRaw(r, 1))
+                sortValues.Add lit, Array(LitteraSortKey(lit), lit)
+            End If
+            counts(lit) = CLng(counts(lit)) + 1
+        End If
+    Next r
+    If last >= 2 Then ws.Range("C2:C" & last).Value2 = 0
+    If counts.Count = 0 Then Exit Sub
+    keys = counts.Keys
+    If counts.Count > 1 Then SortKeys keys, sortValues, LBound(keys), UBound(keys)
+    For Each key In keys
+        If rowByLit.Exists(key) Then
+            r = rowByLit(key)
+        Else
+            last = last + 1
+            r = last
+            ws.Cells(r, 1).NumberFormat = "@"
+            ws.Cells(r, 1).Value2 = labels(key)
+            ws.Cells(r, 4).NumberFormat = "@"
+            ws.Cells(r, 4).Value2 = DefaultSummaryName(CStr(labels(key)))
+        End If
+        ws.Cells(r, 3).Value2 = counts(key)
+        Set cell = ws.Cells(r, 2)
+        boxName = "InventeringVal_" & r
+        Set box = Nothing
+        On Error Resume Next
+        Set box = ws.CheckBoxes(boxName)
+        On Error GoTo 0
+        If box Is Nothing Then
+            Dim checked As Boolean
+            checked = (cell.Value2 = True)
+            Set box = ws.CheckBoxes.Add(cell.Left + 4, cell.Top, 16, cell.Height)
+            box.Name = boxName
+            box.Caption = ""
+            box.Placement = xlMoveAndSize
+            box.LinkedCell = "'" & ws.Name & "'!" & cell.Address
+            If checked Then box.Value = xlOn Else box.Value = xlOff
+            cell.NumberFormat = ";;;"
+        End If
+        If cell.Value2 = True Then mOmittedLittera.Add key, True
+        lit = S(ws.Cells(r, 4).Value2)
+        If Len(lit) = 0 Then lit = S(labels(key))
+        mSummaryNames.Add key, lit
+    Next key
+End Sub
+
+Public Sub VisaLitteraval()
+    On Error GoTo Failed
+    VLoad
+    LoadLitteraChoices
+    ThisWorkbook.Worksheets("Litteraval").Activate
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation
+End Sub
+
+Private Function ReportCondition(ByVal value As Variant) As String
+    ReportCondition = S(value)
+    If VNorm(value) = "KASSERASS" Then ReportCondition = "Kasseras"
+End Function
+
+Private Sub ColorConditionRow(ByVal target As Range, ByVal condition As Variant)
+    Select Case VNorm(ReportCondition(condition))
+        Case "KASSERAS": target.Interior.Color = RGB(252, 222, 222)
+        Case "SKADOR (KAN LAGAS)": target.Interior.Color = RGB(255, 230, 202)
+        Case "OK": target.Interior.Color = RGB(230, 244, 229)
+        Case "NYSKICK": target.Interior.Color = RGB(196, 230, 192)
+    End Select
+End Sub
+
+Private Sub BuildSummary(ByVal ws As Worksheet)
+    Dim totals As Object, sortValues As Object, key As Variant, keys As Variant, item As Variant
+    Dim name As String, area As String, condition As String, note As String, lit As String
+    Dim refField As Variant, refColumn As Long, r As Long, target As Long, col As Long
+    Dim output() As Variant, raw As Worksheet
+    Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
+    Set totals = CreateObject("Scripting.Dictionary")
+    Set sortValues = CreateObject("Scripting.Dictionary")
+    For Each refField In Array("ÅTERBRUKSPLAN (REFERENSOMRÅDE)", "REFERENSOMRÅDE", "ÅTERBRUKSPLAN")
+        If vHeaders.Exists(refField) Then
+            refColumn = vHeaders(refField)
+            Exit For
+        End If
+    Next refField
+    For r = 2 To mRawLast
+        lit = VNorm(mRaw(r, 1))
+        If Not Excluded(raw, r) And Not mOmittedLittera.Exists(lit) Then
+            name = mSummaryNames(lit)
+            If refColumn > 0 Then area = S(vData(r, refColumn))
+            key = VPack(VNorm(name)) & VPack(VNorm(area))
+            condition = ReportCondition(mRaw(r, 4))
+            note = S(mRaw(r, 5))
+            If Not totals.Exists(key) Then
+                totals.Add key, Array(name, Empty, Empty, Empty, condition, area, note)
+                sortValues.Add key, Array(LitteraSortKey(name), name, area)
+            End If
+            item = totals(key)
+            If StrComp(condition, item(4), vbTextCompare) <> 0 Then item(4) = "Varierande"
+            If StrComp(note, item(6), vbTextCompare) <> 0 Then item(6) = "Varierande"
+            Select Case mUnits(r)
+                Case "m²": item(2) = N(item(2)) + N(mRaw(r, 10))
+                Case "lpm": item(3) = N(item(3)) + N(mRaw(r, 11))
+                Case Else: item(1) = N(item(1)) + N(mRaw(r, 9))
+            End Select
+            totals(key) = item
+        End If
+    Next r
+    target = VLastRow(ws)
+    If target > 1 Then ws.Range("A2:G" & target).Clear
+    If totals.Count = 0 Then Exit Sub
+    keys = totals.Keys
+    If totals.Count > 1 Then SortKeys keys, sortValues, LBound(keys), UBound(keys)
+    ReDim output(1 To totals.Count, 1 To 7)
+    target = 0
+    For Each key In keys
+        target = target + 1
+        item = totals(key)
+        For col = 0 To 6
+            output(target, col + 1) = item(col)
+        Next col
+    Next key
+    ws.Range("A2").Resize(target).NumberFormat = "@"
+    ws.Range("E2").Resize(target, 3).NumberFormat = "@"
+    ws.Range("A2").Resize(target, 7).Value2 = output
+    For r = 1 To target
+        ColorConditionRow ws.Cells(r + 1, 1).Resize(1, 7), output(r, 5)
+    Next r
+    ws.Columns("A:G").AutoFit
 End Sub
