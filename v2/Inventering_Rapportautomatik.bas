@@ -26,6 +26,7 @@ Private Const LIVE_LAST_ROW As Long = 2000
 Private mOutput() As Variant, mFormula() As Boolean, mRowType() As Long
 Private mRaw As Variant, mRules As Variant
 Private mOmittedLittera As Object, mSummaryNames As Object
+Private mIncluded() As Boolean, mMergedMaterials As Object
 Private mPhotoJobs As Collection
 Private mRulesByRow As Object, mUnits() As String
 Private mHeadingOrder As Object
@@ -95,12 +96,13 @@ Private Function IsYes(ByVal value As Variant) As Boolean
     IsYes = (StrComp(S(value), "Ja", vbTextCompare) = 0)
 End Function
 
-Private Function Excluded(ByVal ws As Worksheet, ByVal rowNo As Long) As Boolean
+Private Function Excluded(ByVal rowNo As Long) As Boolean
     Dim omitLit As String, omitMaterial As String
     omitLit = mOmitLit
     omitMaterial = mOmitMaterial
     Excluded = False
     If vSkip.Exists(CStr(rowNo)) Then Excluded = True: Exit Function
+    If mOmittedLittera.Exists(VNorm(mRaw(rowNo, 1))) Then Excluded = True: Exit Function
     If Len(omitLit) > 0 Then
         If InStr(1, S(mRaw(rowNo, 1)), omitLit, vbTextCompare) > 0 Then Excluded = True
     End If
@@ -188,18 +190,24 @@ Private Sub PrepareReportData()
     End With
     Set mRulesByRow = CreateObject("Scripting.Dictionary")
     Set mHeadingOrder = CreateObject("Scripting.Dictionary")
+    LoadLitteraChoices
     ReDim mUnits(1 To Application.Max(2, mRawLast))
+    ReDim mIncluded(1 To UBound(mUnits))
     For i = 2 To mRawLast
-        If Not vSkip.Exists(CStr(i)) Then
+        mIncluded(i) = Not Excluded(i)
+    Next i
+    LoadMergedMaterials
+    For i = 2 To mRawLast
+        If mIncluded(i) Then
             rule = VCategory(i)
             mRulesByRow.Add CStr(i), rule
             RememberHeadingOrder rule
             mUnits(i) = VUnit(i, CStr(rule(3)))
             vDecisions(CStr(i)) = VDecision(i)
-            If Excluded(ThisWorkbook.Worksheets(SHEET_RAW), i) Then VIssue "Filtrerat", "Info", i, "Uteslutet enligt Rapportval."
+        ElseIf Not vSkip.Exists(CStr(i)) Then
+            VIssue "Filtrerat", "Info", i, "Uteslutet enligt Litteraval eller Rapportval."
         End If
     Next i
-    LoadLitteraChoices
     VBuildCalc
     VControl
     Set tmpl = ThisWorkbook.Worksheets("Rapportmall")
@@ -622,21 +630,20 @@ Private Function PhotoNames(ByVal text As String, ByVal re As Object) As Collect
 End Function
 
 Private Sub BuildPhotoLookup(ByRef photos As Object)
-    Dim raw As Worksheet, re As Object, names As Collection
-    Dim data As Variant, i As Long, last As Long
+    Dim re As Object, names As Collection
+    Dim i As Long, last As Long
     Set photos = CreateObject("Scripting.Dictionary")
-    Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
     last = mRawLast
     If last < 2 Then Exit Sub
     Set re = CreateObject("VBScript.RegExp")
     re.Pattern = "FOTO\s*\(([^)]*)\)"
     re.Global = True
     re.IgnoreCase = True
-    ' Läs en hel kolumn en gång; rad 1 inkluderas så att även ett objekt ger en array.
-    data = mRaw
     For i = 2 To last
-        Set names = PhotoNames(S(data(i, 7)), re)
-        If names.count > 0 Then photos.Add CStr(i), names
+        If mIncluded(i) Then
+            Set names = PhotoNames(S(mRaw(i, 7)), re)
+            If names.count > 0 Then photos.Add CStr(i), names
+        End If
     Next i
 End Sub
 
@@ -707,9 +714,10 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
         area = S(mRaw(i, 3))
         If Len(area) = 0 Then area = "Utan delområde"
         If Len(areaFilter) = 0 Or StrComp(area, areaFilter, vbTextCompare) = 0 Then
-            If Not Excluded(raw, i) And (Len(areaFilter) > 0 Or Not mOmittedLittera.Exists(VNorm(mRaw(i, 1)))) Then
-                lit = S(mRaw(i, 1))
+            If mIncluded(i) Then
+                lit = mSummaryNames(VNorm(mRaw(i, 1)))
                 mat = S(mRaw(i, 2))
+                If mMergedMaterials.Exists(VNorm(lit)) Then mat = mMergedMaterials(VNorm(lit))
                 condition = S(mRaw(i, 4))
                 valComment = S(mRaw(i, 5))
                 rule = mRulesByRow(CStr(i))
@@ -875,7 +883,7 @@ End Sub
 Public Sub UppdateraRapporter()
     Dim oldCalc As XlCalculation, i As Long, areaSheet As Worksheet, ws As Worksheet
     Dim summarySheet As Worksheet
-    Dim raw As Worksheet, areas As Object, names As Object, photos As Object
+    Dim areas As Object, names As Object, photos As Object
     Dim area As Variant, areaValue As String, name As String, generated As Long
     Dim stegTid As Double, totalTid As Double, oldEvents As Boolean
     If ThisWorkbook.ProtectStructure Then
@@ -896,12 +904,19 @@ Public Sub UppdateraRapporter()
     Application.EnableEvents = False
     Set summarySheet = OutputSheet("Summering", Array("Benämning", "ANTAL", "AREA", "Löpmeter", _
         "Skick", "Återbruksplan (referensområde)", "Kommentar"))
+    With summarySheet
+        If Len(S(.Range("H1").Value2)) = 0 And Application.CountA(.Columns("H")) = 0 Then
+            .Range("H1").Value2 = "Återbruk i projekt"
+            .Range("H1").Font.Bold = True
+        ElseIf S(.Range("H1").Value2) <> "Återbruk i projekt" Then
+            Err.Raise vbObjectError + 353, , "Summering behöver en ledig kolumn H för Återbruk i projekt."
+        End If
+    End With
     PrepareReportData
-    Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
     Set areas = CreateObject("Scripting.Dictionary")
     For i = 2 To mRawLast
-        If Not Excluded(raw, i) Then
-            areaValue = S(raw.Cells(i, 3).Value2)
+        If mIncluded(i) Then
+            areaValue = S(mRaw(i, 3))
             If Len(areaValue) = 0 Then areaValue = "Utan delområde"
             If Not areas.Exists(areaValue) Then areas.Add areaValue, True
         End If
@@ -1413,6 +1428,17 @@ End Function
 Private Function VGroupKey(ByVal r As Long, ByVal area As String) As String
     Dim base As Object, special As Object, selected As Object, field As Variant
     Dim rule As Variant, fields As Variant, result As String, signature As String, bucket As String
+    Dim reportLit As String
+    reportLit = VNorm(mSummaryNames(VNorm(mRaw(r, 1))))
+    rule = mRulesByRow(CStr(r))
+    result = VPack(VNorm(rule(0))) & VPack(VNorm(rule(1))) & VPack(VNorm(rule(2))) & _
+             VPack(mUnits(r)) & VPack(vDecisions(CStr(r))) & VPack(VNorm(area)) & _
+             VPack(VNorm(ReportCondition(mRaw(r, 4))))
+    If mMergedMaterials.Exists(reportLit) Then
+        VGroupKey = result & "M" & VPack(reportLit)
+        Exit Function
+    End If
+    result = result & "R"
     fields = Array("LITTRERING", "Materialtyp", "SKICK", "KOMMENTAR", "CLASS", "DELOMRÅDE")
     Set base = VPick(vGroups, r, fields, "Grundregel")
     Set special = VPick(vGroups, r, fields, "Komplettera")
@@ -1432,8 +1458,6 @@ Private Function VGroupKey(ByVal r As Long, ByVal area As String) As String
         End If
     Next field
     If base Is Nothing And special Is Nothing Then selected("LITTRERING") = True: selected("Materialtyp") = True
-    rule = mRulesByRow(CStr(r))
-    result = VPack(VNorm(rule(0))) & VPack(VNorm(rule(1))) & VPack(VNorm(rule(2))) & VPack(mUnits(r)) & VPack(vDecisions(CStr(r))) & VPack(VNorm(area))
     bucket = result & VPack(VNorm(mRaw(r, 1)))
     For Each field In fields
         If selected(CStr(field)) Then signature = signature & VPack(CStr(field))
@@ -1445,7 +1469,9 @@ Private Function VGroupKey(ByVal r As Long, ByVal area As String) As String
     End If
     For Each field In fields
         ' Ta med fältidentiteten för att upptäcka olika grupperingskonfigurationer.
-        If selected(CStr(field)) Then result = result & VPack(CStr(field)) & VPack(VNorm(VRaw(r, CStr(field))))
+        If selected(CStr(field)) And CStr(field) <> "SKICK" Then
+            result = result & VPack(CStr(field)) & VPack(VNorm(VRaw(r, CStr(field))))
+        End If
     Next field
     VGroupKey = result
 End Function
@@ -1605,16 +1631,14 @@ Private Sub VBuildCalc()
     data(1, 7) = "Källrad": data(1, 8) = "Delområde"
     i = 1
     For r = 2 To mRawLast
-        If Not vSkip.Exists(CStr(r)) Then
-            If Not Excluded(ThisWorkbook.Worksheets(SHEET_RAW), r) Then
-                vGroupAll(CStr(r)) = VGroupKey(r, "")
-                vGroupArea(CStr(r)) = VGroupKey(r, S(mRaw(r, 3)))
-                i = i + 1
-                data(i, 1) = mRaw(r, 8)
-                If Not mOmittedLittera.Exists(VNorm(mRaw(r, 1))) Then data(i, 2) = VToken(vGroupAll(CStr(r)))
-                data(i, 3) = VToken(vGroupArea(CStr(r)))
-                data(i, 5) = vDecisions(CStr(r)): data(i, 6) = vRuleIDs(CStr(r)): data(i, 7) = r: data(i, 8) = mRaw(r, 3)
-            End If
+        If mIncluded(r) Then
+            vGroupAll(CStr(r)) = VGroupKey(r, "")
+            vGroupArea(CStr(r)) = VGroupKey(r, S(mRaw(r, 3)))
+            i = i + 1
+            data(i, 1) = mRaw(r, 8)
+            data(i, 2) = VToken(vGroupAll(CStr(r)))
+            data(i, 3) = VToken(vGroupArea(CStr(r)))
+            data(i, 5) = vDecisions(CStr(r)): data(i, 6) = vRuleIDs(CStr(r)): data(i, 7) = r: data(i, 8) = mRaw(r, 3)
         End If
     Next r
     vCalcLast = i
@@ -1848,6 +1872,41 @@ Failed:
     MsgBox Err.Description, vbExclamation
 End Sub
 
+' Huvudlitterats material hämtas från hela rådata, även från andra delområden.
+Private Sub LoadMergedMaterials()
+    Dim materials As Object, rawLit As Variant, target As String, material As String, r As Long
+    Set materials = CreateObject("Scripting.Dictionary")
+    Set mMergedMaterials = CreateObject("Scripting.Dictionary")
+    For Each rawLit In mSummaryNames.Keys
+        target = VNorm(mSummaryNames(rawLit))
+        If target <> rawLit Then mMergedMaterials(target) = ""
+    Next rawLit
+    For r = 2 To mRawLast
+        If Not vSkip.Exists(CStr(r)) Then
+            rawLit = VNorm(mRaw(r, 1))
+            target = VNorm(mSummaryNames(rawLit))
+            material = S(mRaw(r, 2))
+            If Len(material) > 0 Then
+                If mMergedMaterials.Exists(rawLit) Then RecordMaterial materials, CStr(rawLit), material
+                If mMergedMaterials.Exists(target) And mIncluded(r) Then
+                    RecordMaterial mMergedMaterials, target, material
+                End If
+            End If
+        End If
+    Next r
+    For Each rawLit In materials.Keys
+        mMergedMaterials(rawLit) = materials(rawLit)
+    Next rawLit
+End Sub
+
+Private Sub RecordMaterial(ByVal materials As Object, ByVal lit As String, ByVal material As String)
+    If Len(S(materials(lit))) = 0 Then
+        materials(lit) = material
+    ElseIf VNorm(materials(lit)) <> VNorm(material) Then
+        materials(lit) = "Varierande"
+    End If
+End Sub
+
 Private Function ReportCondition(ByVal value As Variant) As String
     ReportCondition = S(value)
     If VNorm(value) = "KASSERASS" Then ReportCondition = "Kasseras"
@@ -1866,8 +1925,7 @@ Private Sub BuildSummary(ByVal ws As Worksheet)
     Dim totals As Object, sortValues As Object, key As Variant, keys As Variant, item As Variant
     Dim name As String, area As String, condition As String, note As String, lit As String
     Dim refField As Variant, refColumn As Long, r As Long, target As Long, col As Long
-    Dim output() As Variant, raw As Worksheet
-    Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
+    Dim output() As Variant
     Set totals = CreateObject("Scripting.Dictionary")
     Set sortValues = CreateObject("Scripting.Dictionary")
     For Each refField In Array("ÅTERBRUKSPLAN (REFERENSOMRÅDE)", "REFERENSOMRÅDE", "ÅTERBRUKSPLAN")
@@ -1878,18 +1936,17 @@ Private Sub BuildSummary(ByVal ws As Worksheet)
     Next refField
     For r = 2 To mRawLast
         lit = VNorm(mRaw(r, 1))
-        If Not Excluded(raw, r) And Not mOmittedLittera.Exists(lit) Then
+        If mIncluded(r) Then
             name = mSummaryNames(lit)
             If refColumn > 0 Then area = S(vData(r, refColumn))
-            key = VPack(VNorm(name)) & VPack(VNorm(area))
             condition = ReportCondition(mRaw(r, 4))
+            key = VPack(VNorm(name)) & VPack(VNorm(area)) & VPack(VNorm(condition)) & VPack(vDecisions(CStr(r)))
             note = S(mRaw(r, 5))
             If Not totals.Exists(key) Then
-                totals.Add key, Array(name, Empty, Empty, Empty, condition, area, note)
-                sortValues.Add key, Array(LitteraSortKey(name), name, area)
+                totals.Add key, Array(name, Empty, Empty, Empty, condition, area, note, vDecisions(CStr(r)))
+                sortValues.Add key, Array(LitteraSortKey(name), name, area, condition, vDecisions(CStr(r)))
             End If
             item = totals(key)
-            If StrComp(condition, item(4), vbTextCompare) <> 0 Then item(4) = "Varierande"
             If StrComp(note, item(6), vbTextCompare) <> 0 Then item(6) = "Varierande"
             Select Case mUnits(r)
                 Case "m²": item(2) = N(item(2)) + N(mRaw(r, 10))
@@ -1900,24 +1957,24 @@ Private Sub BuildSummary(ByVal ws As Worksheet)
         End If
     Next r
     target = VLastRow(ws)
-    If target > 1 Then ws.Range("A2:G" & target).Clear
+    If target > 1 Then ws.Range("A2:H" & target).Clear
     If totals.Count = 0 Then Exit Sub
     keys = totals.Keys
     If totals.Count > 1 Then SortKeys keys, sortValues, LBound(keys), UBound(keys)
-    ReDim output(1 To totals.Count, 1 To 7)
+    ReDim output(1 To totals.Count, 1 To 8)
     target = 0
     For Each key In keys
         target = target + 1
         item = totals(key)
-        For col = 0 To 6
+        For col = 0 To 7
             output(target, col + 1) = item(col)
         Next col
     Next key
     ws.Range("A2").Resize(target).NumberFormat = "@"
-    ws.Range("E2").Resize(target, 3).NumberFormat = "@"
-    ws.Range("A2").Resize(target, 7).Value2 = output
+    ws.Range("E2").Resize(target, 4).NumberFormat = "@"
+    ws.Range("A2").Resize(target, 8).Value2 = output
     For r = 1 To target
-        ColorConditionRow ws.Cells(r + 1, 1).Resize(1, 7), output(r, 5)
+        ColorConditionRow ws.Cells(r + 1, 1).Resize(1, 8), output(r, 5)
     Next r
-    ws.Columns("A:G").AutoFit
+    ws.Columns("A:H").AutoFit
 End Sub
