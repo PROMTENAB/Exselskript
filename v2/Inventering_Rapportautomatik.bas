@@ -166,8 +166,10 @@ Private Sub FinishReportHeader(ByVal ws As Worksheet, ByVal lastRow As Long, ByV
     Set tmpl = ThisWorkbook.Worksheets("Rapportmall")
     Set settings = ThisWorkbook.Worksheets(SHEET_PREF)
     labels = ProjectLabels()
-    slots = Array("A3:B3", "C3:F3", "H3:K3", "A4:B4", "C4:F4")
+    slots = Array("A3:B3", "C3:F3", "H3:J3", "A4:B4", "C4:F4")
+    ws.Columns("E").Hidden = True
     ws.Columns("G").Hidden = True
+    ws.Columns("K").Hidden = False
     ws.Range("A1").Font.Size = 20
     ws.Range("A2").Font.Size = 12
     ws.Range("A1").MergeArea.ShrinkToFit = True
@@ -189,11 +191,11 @@ Private Sub FinishReportHeader(ByVal ws As Worksheet, ByVal lastRow As Long, ByV
             slot = slot + 1
         End If
     Next i
-    ws.Range("A5:K5").Borders(xlEdgeBottom).Color = RGB(80, 113, 102)
+    ws.Range("A5:J5").Borders(xlEdgeBottom).Color = RGB(80, 113, 102)
     ws.Range("M2").Value2 = REPORT_NOTICE
     mode = S(settings.Range(IIf(Len(area) = 0, "I25", "I26")).Value2)
     With ws.PageSetup
-        .PrintArea = "$A$1:$K$" & lastRow
+        .PrintArea = "$A$1:$J$" & lastRow
         If StrComp(mode, "Varje sida", vbTextCompare) = 0 Then
             .PrintTitleRows = "$1:$6"
         Else
@@ -561,9 +563,9 @@ Private Sub FlushReport(ByVal ws As Worksheet, ByVal lastRow As Long, ByVal phot
             If sc.MergeCells Then
                 Set merged = sc.MergeArea
                 If merged.Row = CLng(t) And merged.Column = c And merged.rows.count = 1 _
-                   And c + merged.Columns.count - 1 <= 12 Then
+                   And c <= 10 And c + merged.Columns.count - 1 <= 12 Then
                     For r = 1 To lastRow
-                        If mRowType(r) = CLng(t) Then ws.Cells(r, c).Resize(1, merged.Columns.count).Merge
+                        If mRowType(r) = CLng(t) Then ws.Cells(r, c).Resize(1, Application.Min(merged.Columns.Count, 11 - c)).Merge
                     Next r
                 End If
             End If
@@ -593,6 +595,9 @@ Private Sub PaintTitle(ByVal ws As Worksheet, ByVal area As String)
     For c = 1 To 12
         ws.Columns(c).ColumnWidth = tmpl.Columns(c).ColumnWidth
     Next c
+    ' Behåll sidhuvudets bredd när E döljs och K flyttas utanför utskriften.
+    ws.Columns("C").ColumnWidth = Application.Min(255, tmpl.Columns("C").ColumnWidth + tmpl.Columns("E").ColumnWidth + 1)
+    ws.Columns("I").ColumnWidth = Application.Min(255, tmpl.Columns("I").ColumnWidth + tmpl.Columns("K").ColumnWidth + 1)
     CopyTemplateRow ws, 1, 1
     CopyTemplateRow ws, 2, 2
     CopyTemplateRow ws, REPORT_COLUMNS_ROW, 4
@@ -607,7 +612,7 @@ Private Sub PaintTitle(ByVal ws As Worksheet, ByVal area As String)
         mOutput(2, 1) = mOutput(1, 1)
         mOutput(1, 1) = projectName
     End If
-    headers = Array("LITTRERING", "MATERIALTYP", "m²", "lpm", "Antal", _
+    headers = Array("LITTRERING", "MATERIALTYP", "Mängd", "Enhet", Empty, _
        "Återbruk i projekt", "Ej aktiverat", "SKICK", "KOMMENTAR", "BILDER", "DELOMRÅDE", "INFO-ID-REFERENS")
     For c = 1 To 12
         mOutput(REPORT_COLUMNS_ROW, c) = headers(c - 1)
@@ -687,21 +692,6 @@ Private Sub SortKeys(ByRef arr As Variant, ByVal keyStrings As Object, _
     If i < last Then SortKeys arr, keyStrings, i, last
 End Sub
 
-Private Function RoundedQuantity(ByVal nValue As Double, ByVal unit As String) As Double
-    Dim stepValue As Double
-    If unit = "lpm" Then
-        stepValue = N(ThisWorkbook.Worksheets(SHEET_PREF).Range("B13").Value2)
-    ElseIf unit = "m²" Then
-        stepValue = N(ThisWorkbook.Worksheets(SHEET_PREF).Range("B14").Value2)
-    End If
-    If stepValue > 0 Then
-        RoundedQuantity = Int(nValue / stepValue + 0.5) * stepValue
-    Else
-        RoundedQuantity = nValue
-    End If
-End Function
-
-
 ' LEVANDE RAPPORTFORMEL: summera utan att VBA behöver köras efter mängdändringar.
 ' Rader med samma littera/material och samma ursprungliga CLASS + DELOMRÅDE ingår
 ' direkt, även när ytterligare objekt tillkommer. Klassificering och nya grupper
@@ -739,35 +729,30 @@ End Function
 
 
 
-Private Sub LiveReportGroup(ByVal ws As Worksheet, ByVal wsRaw As Worksheet, _
-                            ByVal headerRow As Long, ByVal rows As Collection, _
-                            ByVal lastDetail As Long, ByVal unit As String, _
-                            ByVal splitComment As Boolean, ByVal splitPercent As Boolean)
-    Dim qty As String, mainCol As Long, stepCell As String, rowIx As Long, col As Long
+Private Sub LiveReportGroup(ByVal headerRow As Long, ByVal rows As Collection, _
+                            ByVal lastDetail As Long, ByVal unit As String)
+    Dim qty As String, stepCell As String, rawCol As String, displayUnit As String, rowIx As Long
     qty = VGroupFormula(rows, "QTY")
+    displayUnit = unit
     Select Case unit
-        Case "lpm": mainCol = 4: stepCell = "'Rapportval'!$B$13"
-        Case "m²": mainCol = 3: stepCell = "'Rapportval'!$B$14"
-        Case Else: mainCol = 5: stepCell = "0"
+        Case "lpm": rawCol = "K": stepCell = "'Rapportval'!$B$13"
+        Case "m²": rawCol = "J": stepCell = "'Rapportval'!$B$14"
+        Case Else: rawCol = "I": displayUnit = "st"
     End Select
-    mFormula(headerRow, mainCol) = True
-    mOutput(headerRow, mainCol) = "=IF(" & stepCell & ">0,ROUND((" & qty & ")/" & stepCell & ",0)*" & stepCell & "," & qty & ")"
-    mFormula(headerRow, 6) = False: mOutput(headerRow, 6) = vDecisions(CStr(rows(1)))
-    mFormula(headerRow, 7) = False: mOutput(headerRow, 7) = Empty
+    If Len(stepCell) > 0 Then
+        qty = "IF(" & stepCell & ">0,ROUND((" & qty & ")/" & stepCell & ",0)*" & stepCell & "," & qty & ")"
+    End If
+    mFormula(headerRow, 3) = True
+    mOutput(headerRow, 3) = "=" & qty
+    mOutput(headerRow, 4) = displayUnit
+    mOutput(headerRow, 6) = vDecisions(CStr(rows(1)))
     If rows.Count > 1 Then
         mOutput(headerRow, 9) = rows.Count & " objekt · öppna (+)"
         For rowIx = headerRow + 1 To lastDetail
-            For col = 3 To 5
-                mOutput(rowIx, col) = Empty: mFormula(rowIx, col) = False
-            Next col
-            mFormula(rowIx, mainCol) = True
-            Select Case unit
-                Case "lpm": mOutput(rowIx, mainCol) = "=" & FindByID("K", rowIx)
-                Case "m²": mOutput(rowIx, mainCol) = "=" & FindByID("J", rowIx)
-                Case Else: mOutput(rowIx, mainCol) = "=" & FindByID("I", rowIx)
-            End Select
+            mFormula(rowIx, 3) = True
+            mOutput(rowIx, 3) = "=" & FindByID(rawCol, rowIx)
+            mOutput(rowIx, 4) = displayUnit
             mOutput(rowIx, 6) = vDecisions(CStr(rows(rowIx - headerRow)))
-            mOutput(rowIx, 7) = Empty
         Next rowIx
     End If
 End Sub
@@ -851,17 +836,17 @@ End Sub
 
 Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As String, _
                          ByVal photos As Object)
-    Dim raw As Worksheet, optionRow As Variant, rule As Variant
-    Dim levels As Long, separateComments As Boolean, separatePct As Boolean, showImages As Boolean
-    Dim groups As Object, details As Object, totals As Object, saved As Object, missing As Object
-    Dim meta As Object, sortValues As Object, groupKey As String, unit As String, arr As Variant
+    Dim optionRow As Variant, rule As Variant
+    Dim levels As Long, showImages As Boolean
+    Dim groups As Object
+    Dim meta As Object, sortValues As Object, groupKey As String, unit As String
     Dim i As Long, pos As Long, startDetail As Long, lastDetail As Long
-    Dim amount As Double, pct As Double, lit As String, mat As String, area As String
-    Dim valComment As String, condition As String, key As Variant, keys As Variant
+    Dim lit As String, mat As String, area As String
+    Dim condition As String, key As Variant, keys As Variant
     Dim rows As Collection, detailsRow As Variant, info As Variant
     Dim l1 As String, l2 As String, l3 As String, prev1 As String, prev2 As String, prev3 As String
-    Dim prevGroup As String, nRecords As Long, rawRow As Long, rawAmount As Double, rawPct As Double
-    Dim rowNo As Long, startRow As Long, sameCondition As Boolean, firstCondition As String, checkRow As Variant
+    Dim nRecords As Long, rawRow As Long
+    Dim sameCondition As Boolean, firstCondition As String, checkRow As Variant
     Dim singleRow As Collection, summaryRow As Long
     Dim buildTick As Double
     buildTick = Timer
@@ -870,16 +855,10 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
     ReDim mFormula(1 To UBound(mOutput, 1), 1 To 12)
     ReDim mRowType(1 To UBound(mOutput, 1))
     Set mPhotoJobs = New Collection
-    Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
     optionRow = GetReportOption(areaFilter)
     levels = CLng(optionRow(0))
-    separateComments = CBool(optionRow(1))
-    separatePct = CBool(optionRow(2))
     showImages = CBool(optionRow(3))
     Set groups = CreateObject("Scripting.Dictionary")
-    Set totals = CreateObject("Scripting.Dictionary")
-    Set saved = CreateObject("Scripting.Dictionary")
-    Set missing = CreateObject("Scripting.Dictionary")
     Set meta = CreateObject("Scripting.Dictionary")
     Set sortValues = CreateObject("Scripting.Dictionary")
     PaintTitle outputSheet, areaFilter
@@ -892,34 +871,18 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
                 mat = S(mRaw(i, 2))
                 If mMergedMaterials.Exists(VNorm(lit)) Then mat = mMergedMaterials(VNorm(lit))
                 condition = S(mRaw(i, 4))
-                valComment = S(mRaw(i, 5))
                 rule = mRulesByRow(CStr(i))
                 unit = mUnits(i)
-                Select Case unit
-                    Case "lpm": amount = N(mRaw(i, 11))
-                    Case "m²": amount = N(mRaw(i, 10))
-                    Case Else: amount = N(mRaw(i, 9))
-                End Select
                 If Len(areaFilter) = 0 Then groupKey = vGroupAll(CStr(i)) Else groupKey = vGroupArea(CStr(i))
                 If Not groups.Exists(groupKey) Then
                     Set rows = New Collection
                     groups.Add groupKey, rows
-                    totals.Add groupKey, 0#
-                    saved.Add groupKey, 0#
-                    missing.Add groupKey, 0&
                     meta.Add groupKey, Array(CStr(rule(0)), CStr(rule(1)), CStr(rule(2)), lit, mat, unit, condition, area)
                     sortValues.Add groupKey, Array(HeadingSortKey(rule), LitteraSortKey(lit), _
                        UCase$(lit), UCase$(mat) & "|" & UCase$(area) & "|" & groupKey)
                 End If
                 Set rows = groups(groupKey)
                 rows.Add i
-                totals(groupKey) = CDbl(totals(groupKey)) + amount
-                If IsNumeric(mRaw(i, 6)) And Len(S(mRaw(i, 6))) > 0 Then
-                    pct = CDbl(mRaw(i, 6))
-                    saved(groupKey) = CDbl(saved(groupKey)) + amount * pct
-                Else
-                    missing(groupKey) = CLng(missing(groupKey)) + 1
-                End If
             End If
         End If
     Next i
@@ -978,15 +941,6 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
             mFormula(pos, 9) = False: mOutput(pos, 9) = nRecords & " objekt · se detaljrader (+)"
             If Len(areaFilter) > 0 Then mFormula(pos, 11) = False: mOutput(pos, 11) = areaFilter
         End If
-        Select Case CStr(info(5))
-            Case "m²": mFormula(pos, 3) = False: mOutput(pos, 3) = RoundedQuantity(CDbl(totals(key)), "m²")
-            Case "lpm": mFormula(pos, 4) = False: mOutput(pos, 4) = RoundedQuantity(CDbl(totals(key)), "lpm")
-            Case Else: mFormula(pos, 5) = False: mOutput(pos, 5) = CDbl(totals(key))
-        End Select
-        If CDbl(totals(key)) > 0 And CLng(missing(key)) = 0 Then
-            mFormula(pos, 6) = False: mOutput(pos, 6) = CDbl(saved(key)) / CDbl(totals(key))
-            mFormula(pos, 7) = False: mOutput(pos, 7) = RoundedQuantity(CDbl(saved(key)), CStr(info(5)))
-        End If
         If showImages Then QueuePhoto pos, rows
         If nRecords > 1 Then
             startDetail = pos + 1
@@ -994,29 +948,12 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
                 rawRow = CLng(detailsRow)
                 pos = pos + 1
                 CopyTemplateRow outputSheet, pos, 14
-                rawAmount = 0#
-                Select Case CStr(info(5))
-                    Case "m²"
-                        rawAmount = N(mRaw(rawRow, 10))
-                        mFormula(pos, 3) = False: mOutput(pos, 3) = rawAmount
-                    Case "lpm"
-                        rawAmount = N(mRaw(rawRow, 11))
-                        mFormula(pos, 4) = False: mOutput(pos, 4) = rawAmount
-                    Case Else
-                        rawAmount = N(mRaw(rawRow, 9))
-                        mFormula(pos, 5) = False: mOutput(pos, 5) = rawAmount
-                End Select
                 mFormula(pos, 1) = False: mOutput(pos, 1) = "  >> " & S(mRaw(rawRow, 1))
                 mFormula(pos, 2) = False: mOutput(pos, 2) = S(mRaw(rawRow, 2))
                 mFormula(pos, 8) = False: mOutput(pos, 8) = ReportCondition(mRaw(rawRow, 4))
                 mFormula(pos, 9) = False: mOutput(pos, 9) = S(mRaw(rawRow, 5))
                 mFormula(pos, 11) = False: mOutput(pos, 11) = S(mRaw(rawRow, 3))
                 mFormula(pos, 12) = False: mOutput(pos, 12) = mRaw(rawRow, 8)
-                If IsNumeric(mRaw(rawRow, 6)) And Len(S(mRaw(rawRow, 6))) > 0 Then
-                    rawPct = CDbl(mRaw(rawRow, 6))
-                    mFormula(pos, 6) = False: mOutput(pos, 6) = rawPct
-                    mFormula(pos, 7) = False: mOutput(pos, 7) = rawAmount * rawPct
-                End If
                 If showImages Then
                     Set singleRow = New Collection
                     singleRow.Add rawRow
@@ -1028,7 +965,7 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
             outputSheet.rows(startDetail & ":" & lastDetail).Hidden = True
         End If
         ' Behåll rubriker/gruppstrukturen statisk men beräkna mängder och detaljer direkt från Rådata.
-        LiveReportGroup outputSheet, raw, summaryRow, rows, pos, CStr(info(5)), separateComments, separatePct
+        LiveReportGroup summaryRow, rows, pos, CStr(info(5))
         pos = pos + 1
     Next key
     LoggaTid "  Gruppering och innehåll", buildTick
@@ -1037,7 +974,6 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
         .Range("A6:L" & pos).VerticalAlignment = xlCenter
         .Range("I7:I" & pos).WrapText = True
         .Range("F7:F" & pos).NumberFormat = "General"
-        .Columns("G").Hidden = True
         If .AutoFilterMode Then .AutoFilterMode = False
         .Range("A6:L" & pos - 1).AutoFilter
         ' Radhöjder kan visa tidigare dolda rader. Fäll ihop först EFTER all formatering.

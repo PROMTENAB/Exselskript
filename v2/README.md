@@ -20,6 +20,30 @@ Den nya rapporten visar Återbruk i projekt i kolumn F. Procent och beräknade
 återbruksmängder visas inte. Rapportval!B26 ska vara 1; nivå 2–3 är inte implementerade.
 En procentnolla betyder aldrig automatiskt NEJ eller kassering.
 
+## Loggor och projektuppgifter
+
+Öppna **Rapportval** eller kör **VisaProjektuppgifter** (Alt+F8).
+I H18:J23 anges projektnamn, projektnummer, beställare, datum,
+inventeringsdatum och utgåvedatum. Fyll i värdena i I och välj **Ja**
+för de uppgifter du vill visa. Tomma värden lämnar plats åt nästa fält.
+Projektnummer kan innehålla inledande nollor.
+
+På **Rapportmall** kan du infoga och dra en eller två bilder i sidhuvudet
+(A1:K3). Placera hela bilderna inom området, exempelvis uppe till höger
+vid I1 och K1. Undvik kolumn G som är dold i rapporterna. Ändra storlek
+eller flytta bilderna på mallen och kör **UppdateraRapporter** för att
+använda utformningen på Sammanställning och alla delområdesblad.
+
+I Rapportval!I25 väljer du **Varje sida** eller **Första sidan** för
+Sammanställning. I26 styr delområdena. Kolumnrubrikerna upprepas på varje
+utskriftssida i båda lägena. Arbetsnotisen ”LEVANDE MÄNGDER” finns i M2
+utanför utskriftsområdet. Kontrollera förhandsgranskningen med Ctrl+P.
+
+Sammanställning och delområdesbladen visar **Mängd** och **Enhet** på både
+grupprader och detaljrader. Enhetsregeln avgör om mängden visas i st, m²
+eller lpm. Kolumnen **Delområde** syns på skärmen och ligger utanför
+utskriftsområdet.
+
 ## Litteraval och summering
 
 Kör **VisaLitteraval** (Alt+F8) för att visa alla littera och antalet giltiga
