@@ -35,8 +35,177 @@ Private mRawLast As Long
 Private mOmitLit As String, mOmitMaterial As String
 Private mTemplateStyles(1 To 14, 1 To 12) As String
 
+Private Const REPORT_NOTICE As String = "LEVANDE MÄNGDER  ·  Återbruk i projekt · kör UppdateraRapporter efter ändrat beslut eller regel"
+Private Const REPORT_COLUMNS_ROW As Long = 6
+
+Private mHeaderPictures As Collection
+
+Private Function ProjectLabels() As Variant
+    ProjectLabels = Array("Projektnamn", "Projektnummer", "Beställare", "Datum", "Inventeringsdatum", "Utgåvedatum")
+End Function
+
+Private Sub HeaderList(ByVal cells As Range, ByVal first As String, ByVal second As String)
+    With cells.Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:=first & "," & second
+        .IgnoreBlank = False
+        .ShowError = True
+    End With
+End Sub
+
+Private Sub EnsureProjectSettings()
+    Dim ws As Worksheet, labels As Variant, i As Long
+    Set ws = ThisWorkbook.Worksheets(SHEET_PREF)
+    labels = ProjectLabels()
+    If S(ws.Range("H16").Value2) = "Projektuppgifter" Then
+        For i = 0 To UBound(labels)
+            If S(ws.Cells(18 + i, 8).Value2) <> labels(i) Then Err.Raise vbObjectError + 361, , "Kontrollera projektrubrikerna i Rapportval!H18:H23."
+        Next i
+        Exit Sub
+    End If
+    If Application.CountA(ws.Range("H16:J26")) > 0 Then Err.Raise vbObjectError + 360, , "Projektuppgifter behöver ledigt utrymme i Rapportval!H16:J26."
+    ws.Range("H17:J17").Value = Array("Uppgift", "Värde", "Visa")
+    For i = 0 To UBound(labels)
+        ws.Cells(18 + i, 8).Value2 = labels(i)
+    Next i
+    ws.Range("H25").Value2 = "Utskrift: Sammanställning"
+    ws.Range("H26").Value2 = "Utskrift: delområden"
+    ws.Range("I25").Value2 = "Varje sida"
+    ws.Range("I26").Value2 = "Första sidan"
+    ws.Range("I18:I20").NumberFormat = "@"
+    ws.Range("I21:I23").NumberFormat = "yyyy-mm-dd"
+    ws.Range("J18:J23").Value2 = "Ja"
+    HeaderList ws.Range("J18:J23"), "Ja", "Nej"
+    HeaderList ws.Range("I25:I26"), "Varje sida", "Första sidan"
+    ws.Range("H16:J17").Font.Bold = True
+    ws.Range("I18:J23,I25:I26").Interior.Color = RGB(238, 245, 241)
+    ws.Columns("I").ColumnWidth = 30
+    ws.Columns("J").ColumnWidth = 12
+    ws.Range("H16").Value2 = "Projektuppgifter"
+End Sub
+
+Public Sub VisaProjektuppgifter()
+    On Error GoTo Failed
+    EnsureProjectSettings
+    Application.Goto ThisWorkbook.Worksheets(SHEET_PREF).Range("I18"), True
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation
+End Sub
+
+Private Function ProjectValue(ByVal settings As Worksheet, ByVal r As Long) As String
+    Dim v As Variant
+    If Not IsYes(settings.Cells(r, 10).Value2) Then Exit Function
+    v = settings.Cells(r, 9).Value
+    If r >= 21 And IsDate(v) Then
+        ProjectValue = Format$(CDate(v), "yyyy-mm-dd")
+    Else
+        ProjectValue = S(v)
+    End If
+End Function
+
+Private Function PrintedLogoLeft(ByVal pic As Shape, ByVal tmpl As Worksheet) As Double
+    Dim hiddenColumn As Range
+    Set hiddenColumn = tmpl.Columns("G")
+    PrintedLogoLeft = pic.Left
+    If pic.Left >= hiddenColumn.Left + hiddenColumn.Width Then
+        PrintedLogoLeft = pic.Left - hiddenColumn.Width
+    ElseIf pic.Left >= hiddenColumn.Left Then
+        Err.Raise vbObjectError + 364, , "Flytta loggan från kolumn G, som är dold i rapporterna."
+    End If
+End Function
+
+Private Function HeaderPictures() As Collection
+    Dim tmpl As Worksheet, pic As Shape, band As Range
+    Set HeaderPictures = New Collection
+    Set tmpl = ThisWorkbook.Worksheets("Rapportmall")
+    Set band = tmpl.Range("A1:K3")
+    For Each pic In tmpl.Shapes
+        Select Case pic.Type
+            Case msoPicture, msoLinkedPicture, 28, 29 ' Inkluderar SVG-bilder.
+                If pic.Visible And Not Intersect(pic.TopLeftCell, band) Is Nothing Then
+                    If pic.Left + pic.Width > band.Left + band.Width + 0.5 Or _
+                       pic.Top + pic.Height > band.Top + band.Height + 0.5 Then _
+                       Err.Raise vbObjectError + 363, , "Placera hela loggan " & pic.Name & " inom Rapportmall!A1:K3."
+                    If PrintedLogoLeft(pic, tmpl) + pic.Width > band.Width - tmpl.Columns("G").Width + 0.5 Then _
+                       Err.Raise vbObjectError + 366, , "Loggan " & pic.Name & " blir för bred för utskriftsområdet när kolumn G döljs."
+                    HeaderPictures.Add pic
+                End If
+        End Select
+    Next pic
+    If HeaderPictures.Count > 2 Then Err.Raise vbObjectError + 365, , "Välj högst två loggor i Rapportmall!A1:K3."
+End Function
+
+Private Sub PlaceHeaderPictures(ByVal ws As Worksheet)
+    Dim pic As Shape, placed As Shape, tmpl As Worksheet, i As Long, previousCount As Long
+    Set tmpl = ThisWorkbook.Worksheets("Rapportmall")
+    For i = ws.Shapes.Count To 1 Step -1
+        If Left$(ws.Shapes(i).Name, Len("InventeringLogo_")) = "InventeringLogo_" Then ws.Shapes(i).Delete
+    Next i
+    If mHeaderPictures.Count = 0 Then Exit Sub
+    ws.Activate
+    For Each pic In mHeaderPictures
+        previousCount = ws.Shapes.Count
+        ws.Range("A1").Select
+        pic.Copy
+        ws.Paste
+        If ws.Shapes.Count <> previousCount + 1 Then Err.Raise vbObjectError + 367, , "Excel kunde inte infoga loggan " & pic.Name
+        Set placed = ws.Shapes(ws.Shapes.Count)
+        placed.Name = "InventeringLogo_" & CStr(pic.ID)
+        placed.Placement = xlMoveAndSize
+        placed.Left = PrintedLogoLeft(pic, tmpl)
+        placed.Top = pic.Top
+        placed.DrawingObject.PrintObject = True
+    Next pic
+    Application.CutCopyMode = False
+End Sub
+
+Private Sub FinishReportHeader(ByVal ws As Worksheet, ByVal lastRow As Long, ByVal area As String)
+    Dim settings As Worksheet, tmpl As Worksheet, slots As Variant, labels As Variant
+    Dim i As Long, slot As Long, value As String, dest As Range, mode As String
+    Set tmpl = ThisWorkbook.Worksheets("Rapportmall")
+    Set settings = ThisWorkbook.Worksheets(SHEET_PREF)
+    labels = ProjectLabels()
+    slots = Array("A3:B3", "C3:F3", "H3:K3", "A4:B4", "C4:F4")
+    ws.Columns("G").Hidden = True
+    ws.Range("A1").Font.Size = 20
+    ws.Range("A2").Font.Size = 12
+    ws.Range("A1").MergeArea.ShrinkToFit = True
+    ws.Range("A2").MergeArea.ShrinkToFit = True
+    ws.Rows(3).RowHeight = tmpl.Rows(3).RowHeight
+    ws.Rows(4).RowHeight = 20
+    ws.Rows(5).RowHeight = 6
+    For i = 1 To UBound(labels)
+        value = ProjectValue(settings, 18 + i)
+        If Len(value) > 0 Then
+            Set dest = ws.Range(slots(slot))
+            dest.Merge
+            dest.NumberFormat = "@"
+            dest.Cells(1, 1).Value2 = labels(i) & "   " & value
+            dest.Font.Name = "Arial"
+            dest.Font.Size = 10
+            dest.ShrinkToFit = True
+            dest.VerticalAlignment = xlCenter
+            slot = slot + 1
+        End If
+    Next i
+    ws.Range("A5:K5").Borders(xlEdgeBottom).Color = RGB(80, 113, 102)
+    ws.Range("M2").Value2 = REPORT_NOTICE
+    mode = S(settings.Range(IIf(Len(area) = 0, "I25", "I26")).Value2)
+    With ws.PageSetup
+        .PrintArea = "$A$1:$K$" & lastRow
+        If StrComp(mode, "Varje sida", vbTextCompare) = 0 Then
+            .PrintTitleRows = "$1:$6"
+        Else
+            .PrintTitleRows = "$6:$6"
+        End If
+    End With
+    PlaceHeaderPictures ws
+End Sub
+
 Public Sub InstalleraKnappar()
     Dim ws As Worksheet, S As Shape, i As Long
+    EnsureProjectSettings
     Set ws = ThisWorkbook.Worksheets(SHEET_PREF)
     For i = ws.Shapes.count To 1 Step -1
         If Left$(ws.Shapes(i).name, Len("InventeringBtn_")) = "InventeringBtn_" Then ws.Shapes(i).Delete
@@ -426,18 +595,23 @@ Private Sub PaintTitle(ByVal ws As Worksheet, ByVal area As String)
     Next c
     CopyTemplateRow ws, 1, 1
     CopyTemplateRow ws, 2, 2
-    CopyTemplateRow ws, 4, 4
+    CopyTemplateRow ws, REPORT_COLUMNS_ROW, 4
     If Len(area) = 0 Then
         mFormula(1, 1) = False: mOutput(1, 1) = "INVENTERING  /  ALLA DELOMRÅDEN"
     Else
         mFormula(1, 1) = False: mOutput(1, 1) = "INVENTERING  /  " & UCase$(area)
     End If
-    mFormula(2, 1) = False: mOutput(2, 1) = "LEVANDE MÄNGDER  ·  Återbruk i projekt · kör UppdateraRapporter efter ändrat beslut eller regel"
+    Dim projectName As String
+    projectName = ProjectValue(ThisWorkbook.Worksheets(SHEET_PREF), 18)
+    If Len(projectName) > 0 Then
+        mOutput(2, 1) = mOutput(1, 1)
+        mOutput(1, 1) = projectName
+    End If
     headers = Array("LITTRERING", "MATERIALTYP", "m²", "lpm", "Antal", _
        "Återbruk i projekt", "Ej aktiverat", "SKICK", "KOMMENTAR", "BILDER", "DELOMRÅDE", "INFO-ID-REFERENS")
     For c = 1 To 12
-        mOutput(4, c) = headers(c - 1)
-        mFormula(4, c) = False
+        mOutput(REPORT_COLUMNS_ROW, c) = headers(c - 1)
+        mFormula(REPORT_COLUMNS_ROW, c) = False
     Next c
     ws.Outline.summaryRow = xlAbove
     With ws.PageSetup
@@ -446,7 +620,6 @@ Private Sub PaintTitle(ByVal ws As Worksheet, ByVal area As String)
         .Zoom = False
         .FitToPagesWide = 1
         .FitToPagesTall = False
-        .PrintTitleRows = "$1:$4"
         .LeftMargin = Application.CentimetersToPoints(0.7)
         .RightMargin = Application.CentimetersToPoints(0.7)
         .TopMargin = Application.CentimetersToPoints(0.9)
@@ -750,10 +923,11 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
             End If
         End If
     Next i
-    pos = 5
+    pos = REPORT_COLUMNS_ROW + 1
     If groups.count = 0 Then
         mFormula(pos, 1) = False: mOutput(pos, 1) = "Inga objekt med de valda kriterierna."
         FlushReport outputSheet, pos, photos
+        FinishReportHeader outputSheet, pos, areaFilter
         Exit Sub
     End If
     keys = groups.keys
@@ -860,15 +1034,16 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
     LoggaTid "  Gruppering och innehåll", buildTick
     FlushReport outputSheet, pos - 1, photos
     With outputSheet
-        .Range("A4:L" & pos).VerticalAlignment = xlCenter
-        .Range("I5:I" & pos).WrapText = True
-        .Range("F5:F" & pos).NumberFormat = "General"
+        .Range("A6:L" & pos).VerticalAlignment = xlCenter
+        .Range("I7:I" & pos).WrapText = True
+        .Range("F7:F" & pos).NumberFormat = "General"
         .Columns("G").Hidden = True
-        .rows("4:4").AutoFilter
-        .PageSetup.PrintArea = "$A$1:$K$" & pos - 1
+        If .AutoFilterMode Then .AutoFilterMode = False
+        .Range("A6:L" & pos - 1).AutoFilter
         ' Radhöjder kan visa tidigare dolda rader. Fäll ihop först EFTER all formatering.
         .Outline.ShowLevels RowLevels:=1
     End With
+    FinishReportHeader outputSheet, pos - 1, areaFilter
 End Sub
 
 Private Sub LoggaTid(ByVal steg As String, ByRef startTid As Double)
@@ -902,6 +1077,15 @@ Public Sub UppdateraRapporter()
     Application.DisplayAlerts = False
     Application.Calculation = xlCalculationManual
     Application.EnableEvents = False
+    EnsureProjectSettings
+    Dim printMode As Range
+    For Each printMode In ThisWorkbook.Worksheets(SHEET_PREF).Range("I25:I26").Cells
+        Select Case VNorm(printMode.Value2)
+            Case "VARJE SIDA", "FÖRSTA SIDAN"
+            Case Else: Err.Raise vbObjectError + 362, , "Välj Varje sida eller Första sidan i Rapportval!" & printMode.Address(False, False)
+        End Select
+    Next printMode
+    Set mHeaderPictures = HeaderPictures()
     Set summarySheet = OutputSheet("Summering", Array("Benämning", "ANTAL", "AREA", "Löpmeter", _
         "Skick", "Återbruksplan (referensområde)", "Kommentar"))
     With summarySheet
@@ -928,7 +1112,8 @@ Public Sub UppdateraRapporter()
         Set ws = ThisWorkbook.Worksheets(i)
         If Left$(ws.name, Len(GENERATED_PREFIX)) = GENERATED_PREFIX Then
             If Left$(S(ws.Range("A2").Value2), Len("GENERERAD AUTOMATISKT")) = "GENERERAD AUTOMATISKT" _
-               Or Left$(S(ws.Range("A2").Value2), Len("LEVANDE MÄNGDER")) = "LEVANDE MÄNGDER" Then ws.Delete
+               Or Left$(S(ws.Range("A2").Value2), Len("LEVANDE MÄNGDER")) = "LEVANDE MÄNGDER" _
+               Or S(ws.Range("M2").Value2) = REPORT_NOTICE Then ws.Delete
         End If
     Next i
     Application.DisplayAlerts = True
@@ -938,6 +1123,7 @@ Public Sub UppdateraRapporter()
     On Error GoTo Failed
     ws.UsedRange.EntireRow.Hidden = False
     ws.UsedRange.UnMerge
+    If ws.AutoFilterMode Then ws.AutoFilterMode = False
     ws.Cells.Clear
     LoggaTid "Rensa gamla rapporter", stegTid
     Application.StatusBar = "Rapporter: läser bildnamn från rådata..."
