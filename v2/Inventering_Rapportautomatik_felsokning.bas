@@ -22,6 +22,8 @@ Private Const SHEET_RULES As String = "Regler"
 Private Const SHEET_PREF As String = "Rapportval"
 Private Const SHEET_SUM As String = "Sammanställning"
 Private Const GENERATED_PREFIX As String = "OMR - "
+Private Const OTHER_RAW As String = "Ja ej i projekt"
+Private Const OTHER_REPORT As String = "Återbruk i annat projekt"
 Private Const LIVE_LAST_ROW As Long = 2000
 Private mOutput() As Variant, mFormula() As Boolean, mRowType() As Long
 Private mRaw As Variant, mRules As Variant
@@ -724,6 +726,7 @@ Private Sub PaintTitle(ByVal ws As Worksheet, ByVal area As String)
     ' Behåll sidhuvudets bredd när E döljs och K flyttas utanför utskriften.
     ws.Columns("C").ColumnWidth = Application.Min(255, tmpl.Columns("C").ColumnWidth + tmpl.Columns("E").ColumnWidth + 1)
     ws.Columns("I").ColumnWidth = Application.Min(255, tmpl.Columns("I").ColumnWidth + tmpl.Columns("K").ColumnWidth + 1)
+    ws.Columns("F").ColumnWidth = Application.Max(ws.Columns("F").ColumnWidth, 25)
     CopyTemplateRow ws, 1, 1
     CopyTemplateRow ws, 2, 2
     CopyTemplateRow ws, REPORT_COLUMNS_ROW, 4
@@ -1673,6 +1676,52 @@ Private Function VCategory(ByVal r As Long) As Variant
     End If
 End Function
 
+Public Sub InstalleraAterbruksval()
+    Dim raw As Worksheet, headers As Object, col As Long, rules As ListObject
+    Dim row As ListRow, newRule As ListRow, sourceCol As Long, reportCol As Long
+    Dim idCol As Long, activeCol As Long, found As Boolean, idUsed As Boolean
+    On Error GoTo Failed
+    Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
+    Set headers = VImportHeaders(raw)
+    If Not headers.Exists("ÅTERBRUK I PROJEKT") Then Err.Raise vbObjectError + 371, , "Kolumnen Återbruk i projekt saknas i Rådata."
+    col = headers("ÅTERBRUK I PROJEKT")
+    Set rules = ThisWorkbook.Worksheets(SHEET_RULES).ListObjects("tblAterbrukV2")
+    idCol = rules.ListColumns("Regel-ID").Index
+    activeCol = rules.ListColumns("Aktiv").Index
+    sourceCol = rules.ListColumns("Rådatavärde").Index
+    reportCol = rules.ListColumns("Rapportvärde").Index
+    For Each row In rules.ListRows
+        If VNorm(row.Range.Cells(1, idCol).Value2) = "ATER-005" Then idUsed = True
+        If VNorm(row.Range.Cells(1, sourceCol).Value2) = VNorm(OTHER_RAW) Then
+            If found Or Not IsYes(row.Range.Cells(1, activeCol).Value2) Or _
+                VNorm(row.Range.Cells(1, reportCol).Value2) <> VNorm(OTHER_REPORT) Then _
+                Err.Raise vbObjectError + 372, , "Kontrollera att exakt en aktiv regel för Ja ej i projekt ger Återbruk i annat projekt."
+            found = True
+        End If
+    Next row
+    If Not found Then
+        If idUsed Then Err.Raise vbObjectError + 373, , "Regel-ID ATER-005 används redan för ett annat rådatavärde."
+        Set newRule = rules.ListRows.Add(AlwaysInsert:=False)
+        With newRule.Range
+            .Cells(1, idCol).Value2 = "ATER-005"
+            .Cells(1, activeCol).Value2 = "Ja"
+            .Cells(1, sourceCol).Value2 = OTHER_RAW
+            .Cells(1, reportCol).Value2 = OTHER_REPORT
+        End With
+    End If
+    With raw.Range(raw.Cells(2, col), raw.Cells(raw.Rows.Count, col)).Validation
+        .Delete
+        .Add Type:=xlValidateList, AlertStyle:=xlValidAlertStop, Formula1:="Ja,Nej," & OTHER_RAW
+        .IgnoreBlank = True
+        .InCellDropdown = True
+        .ShowError = True
+    End With
+    MsgBox "Rådata har nu valen Ja, Nej och Ja ej i projekt.", vbInformation
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation
+End Sub
+
 Private Function VDecision(ByVal r As Long) As String
     Dim item As Variant, source As String, result As String, found As Boolean
     source = VNorm(mRaw(r, 13))
@@ -1682,7 +1731,8 @@ Private Function VDecision(ByVal r As Long) As String
             result = VNorm(VGet(item, "Rapportvärde")): found = True
         End If
     Next item
-    If Not found Or (result <> "JA" And result <> "NEJ" And result <> "EJ FASTSTÄLLT") Then
+    If result = VNorm(OTHER_REPORT) Then result = OTHER_REPORT
+    If Not found Or (result <> "JA" And result <> "NEJ" And result <> OTHER_REPORT And result <> "EJ FASTSTÄLLT") Then
         result = "EJ FASTSTÄLLT"
         VIssue "Återbruksbeslut", "Varning", r, "Okänt värde: " & source
     ElseIf Len(source) = 0 Then
