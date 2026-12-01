@@ -1620,10 +1620,37 @@ Private Function VCategory(ByVal r As Long) As Variant
     End If
 End Function
 
+Private Function LedigRegelrad(ByVal table As ListObject) As ListRow
+    Dim row As ListRow, below As Range, other As ListObject, cell As Range
+    For Each row In table.ListRows
+        If Application.CountA(row.Range) = 0 Then
+            Set LedigRegelrad = row
+            Exit Function
+        End If
+    Next row
+    If table.Range.Row + table.Range.Rows.Count > table.Parent.Rows.Count Then _
+        Err.Raise vbObjectError + 374, , "Tabellen " & table.Name & " har nått bladets sista rad."
+    Set below = table.Range.Rows(table.Range.Rows.Count).Offset(1)
+    If Application.CountA(below) <> 0 Then GoTo Occupied
+    For Each other In table.Parent.ListObjects
+        If Not Application.Intersect(other.Range, below) Is Nothing Then GoTo Occupied
+    Next other
+    For Each cell In below.Cells
+        If cell.MergeCells Then GoTo Occupied
+    Next cell
+    table.Resize table.Range.Resize(table.Range.Rows.Count + 1)
+    Set LedigRegelrad = table.ListRows(table.ListRows.Count)
+    Exit Function
+Occupied:
+    Err.Raise vbObjectError + 375, , "Tabellen " & table.Name & " behöver ledigt utrymme i " & _
+        below.Parent.Name & "!" & below.Address(False, False) & ". Infoga en hel kalkylbladsrad under tabellen och kör igen."
+End Function
+
 Public Sub InstalleraAterbruksval()
     Dim raw As Worksheet, headers As Object, col As Long, rules As ListObject
     Dim row As ListRow, newRule As ListRow, sourceCol As Long, reportCol As Long
     Dim idCol As Long, activeCol As Long, found As Boolean, idUsed As Boolean
+    Dim failureText As String
     On Error GoTo Failed
     Set raw = ThisWorkbook.Worksheets(SHEET_RAW)
     Set headers = VImportHeaders(raw)
@@ -1645,13 +1672,15 @@ Public Sub InstalleraAterbruksval()
     Next row
     If Not found Then
         If idUsed Then Err.Raise vbObjectError + 373, , "Regel-ID ATER-005 används redan för ett annat rådatavärde."
-        Set newRule = rules.ListRows.Add(AlwaysInsert:=False)
+        Set newRule = LedigRegelrad(rules)
+        On Error GoTo UndoPartialRule
         With newRule.Range
-            .Cells(1, idCol).Value2 = "ATER-005"
             .Cells(1, activeCol).Value2 = "Ja"
             .Cells(1, sourceCol).Value2 = OTHER_RAW
             .Cells(1, reportCol).Value2 = OTHER_REPORT
+            .Cells(1, idCol).Value2 = "ATER-005"
         End With
+        On Error GoTo Failed
     End If
     With raw.Range(raw.Cells(2, col), raw.Cells(raw.Rows.Count, col)).Validation
         .Delete
@@ -1661,6 +1690,17 @@ Public Sub InstalleraAterbruksval()
         .ShowError = True
     End With
     MsgBox "Rådata har nu valen Ja, Nej och Ja ej i projekt.", vbInformation
+    Exit Sub
+UndoPartialRule:
+    failureText = Err.Description
+    On Error Resume Next
+    With newRule.Range
+        .Cells(1, idCol).ClearContents
+        .Cells(1, activeCol).ClearContents
+        .Cells(1, sourceCol).ClearContents
+        .Cells(1, reportCol).ClearContents
+    End With
+    MsgBox failureText, vbExclamation
     Exit Sub
 Failed:
     MsgBox Err.Description, vbExclamation
@@ -1956,14 +1996,14 @@ Private Sub VNewRule(ByVal duplicate As Boolean)
         If Intersect(ActiveCell, lo.DataBodyRange) Is Nothing Then Err.Raise vbObjectError + 318, , "Markera en regelrad."
         Set source = lo.ListRows(ActiveCell.Row - lo.HeaderRowRange.Row).Range
     End If
-    Set row = lo.ListRows.Add
+    Set row = LedigRegelrad(lo)
     Dim vc As Long, vf As String, vt As Long
-    If lo.ListRows.Count > 1 Then
+    If row.Index > 1 Then
         For vc = 1 To lo.ListColumns.Count
             vf = "": vt = 0
             On Error Resume Next
-            vt = lo.ListRows(lo.ListRows.Count - 1).Range.Cells(1, vc).Validation.Type
-            vf = lo.ListRows(lo.ListRows.Count - 1).Range.Cells(1, vc).Validation.Formula1
+            vt = lo.ListRows(row.Index - 1).Range.Cells(1, vc).Validation.Type
+            vf = lo.ListRows(row.Index - 1).Range.Cells(1, vc).Validation.Formula1
             On Error GoTo Failed
             If vt = xlValidateList And Len(vf) > 0 Then
                 With row.Range.Cells(1, vc).Validation
