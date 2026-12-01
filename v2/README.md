@@ -44,6 +44,15 @@ grupprader och detaljrader. Enhetsregeln avgör om mängden visas i st, m²
 eller lpm. Kolumnen **Delområde** syns på skärmen och ligger utanför
 utskriftsområdet.
 
+## Gemensam försättsida
+
+Kör **SkapaForsattsida** (Alt+F8) för att skapa bladet **Försättsida**
+direkt före **Sammanställning**. **UppdateraRapporter** skapar också bladet.
+På Rapportval anger du projektnamnet i **I18**, bilagetexten i **I28**
+(till exempel Bilaga 1) och en valfri underrubrik i **I29**. Försättsidan
+hämtar texten direkt från cellerna och skrivs ut som en liggande A3-sida.
+Markera Försättsida tillsammans med önskade rapportblad när du skriver ut.
+
 ## Litteraval och summering
 
 Kör **VisaLitteraval** (Alt+F8) för att visa alla littera och antalet giltiga
@@ -54,11 +63,12 @@ littera så att du kan välja tillbaka dem. Nya littera läggs till vid uppdater
 **InstalleraKnappar** lägger en knapp för litteraval på Rapportval.
 
 Skriv till exempel **KS5** i **Summera som** för både KS5 och KS5-N. Gruppraden
-visar KS5 och materialtypen hämtad från KS5 i hela underlaget. Om huvudlitterat
+visar materialtypen hämtad från KS5 i hela underlaget. Om huvudlitterat
 saknar en materialuppgift används de ingående objektens material. Flera olika
 material i uppslaget visas som **Varierande**. Varje delområde summerar sina egna
 objekt. Rapportens rubriker, enheter och utfällbara detaljer följer rapportmallen.
-Detaljraderna visar objektens ursprungliga littera och material.
+På radnivå 1 är litteracellen tom på alla grupprader. Klicka på **+**
+för att visa objektens ursprungliga littera och material, även för enstaka objekt.
 
 Olika skick eller återbruksbeslut får egna rader. Summering grupperar också på
 referensområde om rådata har kolumnen Återbruksplan (referensområde),

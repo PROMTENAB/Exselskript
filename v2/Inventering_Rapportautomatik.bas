@@ -61,6 +61,7 @@ Private Sub EnsureProjectSettings()
         For i = 0 To UBound(labels)
             If S(ws.Cells(18 + i, 8).Value2) <> labels(i) Then Err.Raise vbObjectError + 361, , "Kontrollera projektrubrikerna i Rapportval!H18:H23."
         Next i
+        EnsureCoverFields ws
         Exit Sub
     End If
     If Application.CountA(ws.Range("H16:J26")) > 0 Then Err.Raise vbObjectError + 360, , "Projektuppgifter behöver ledigt utrymme i Rapportval!H16:J26."
@@ -82,6 +83,97 @@ Private Sub EnsureProjectSettings()
     ws.Columns("I").ColumnWidth = 30
     ws.Columns("J").ColumnWidth = 12
     ws.Range("H16").Value2 = "Projektuppgifter"
+    EnsureCoverFields ws
+End Sub
+
+Private Sub EnsureCoverFields(ByVal settings As Worksheet)
+    Dim r As Long, labels As Variant, label As String
+    labels = Array("Bilagetext", "Underrubrik")
+    For r = 28 To 29
+        label = labels(r - 28)
+        With settings.Cells(r, 8)
+            If Len(S(.Value2)) > 0 And S(.Value2) <> label Then _
+                Err.Raise vbObjectError + 369, , "Försättsidan behöver plats för " & label & " i Rapportval!" & .Address(False, False)
+        End With
+    Next r
+    For r = 28 To 29
+        settings.Cells(r, 8).Value2 = labels(r - 28)
+    Next r
+    With settings.Range("I28:I29")
+        .NumberFormat = "@"
+        .Interior.Color = RGB(238, 245, 241)
+    End With
+End Sub
+
+Public Sub SkapaForsattsida()
+    On Error GoTo Failed
+    EnsureProjectSettings
+    EnsureReportCover
+    Application.Goto ThisWorkbook.Worksheets("Försättsida").Range("B6"), True
+    Exit Sub
+Failed:
+    MsgBox Err.Description, vbExclamation
+End Sub
+
+Private Sub EnsureReportCover()
+    Const coverName As String = "Försättsida"
+    Const marker As String = "InventeringForsattsida"
+    Dim cover As Worksheet, report As Worksheet, sheet As Object, prop As Object
+    Dim owned As Boolean
+    Set report = ThisWorkbook.Worksheets(SHEET_SUM)
+    For Each sheet In ThisWorkbook.Sheets
+        If StrComp(sheet.Name, coverName, vbTextCompare) = 0 Then
+            If TypeOf sheet Is Worksheet Then Set cover = sheet
+            If Not cover Is Nothing Then
+                For Each prop In cover.CustomProperties
+                    If prop.Name = marker Then owned = True
+                Next prop
+            End If
+            If Not owned Then Err.Raise vbObjectError + 370, , "Namnet Försättsida används redan. Byt namn på den befintliga fliken och försök igen."
+            Exit For
+        End If
+    Next sheet
+    If cover Is Nothing Then
+        Set cover = ThisWorkbook.Worksheets.Add(Before:=report)
+        cover.Name = coverName
+        cover.CustomProperties.Add marker, "1"
+    ElseIf cover.Index + 1 <> report.Index Then
+        cover.Move Before:=report
+    End If
+    With cover
+        .Columns("A").ColumnWidth = 5
+        .Columns("B").ColumnWidth = 94
+        .Columns("C").ColumnWidth = 5
+        .Rows("1:16").RowHeight = 24
+        .Rows(7).RowHeight = 68
+        .Rows(8).RowHeight = 52
+        .Range("B6").Formula = "='Rapportval'!I28&" & Chr$(34) & Chr$(34)
+        .Range("B7").Formula = "='Rapportval'!I18&" & Chr$(34) & Chr$(34)
+        .Range("B8").Formula = "='Rapportval'!I29&" & Chr$(34) & Chr$(34)
+        With .Range("B6:B8")
+            .Font.Name = "Arial"
+            .Font.Color = RGB(25, 50, 76)
+            .VerticalAlignment = xlCenter
+            .ShrinkToFit = True
+        End With
+        .Range("B6").Font.Size = 14
+        .Range("B7").Font.Size = 32
+        .Range("B7").Font.Bold = True
+        .Range("B8").Font.Size = 18
+        .Range("B8").WrapText = True
+        With .PageSetup
+            .PrintArea = "$A$1:$C$16"
+            .Orientation = xlLandscape
+            .PaperSize = xlPaperA3
+            .Zoom = False
+            .FitToPagesWide = 1
+            .FitToPagesTall = 1
+            .CenterHorizontally = True
+            .CenterVertically = True
+            .PrintGridlines = False
+            .PrintHeadings = False
+        End With
+    End With
 End Sub
 
 Public Sub VisaProjektuppgifter()
@@ -746,15 +838,13 @@ Private Sub LiveReportGroup(ByVal headerRow As Long, ByVal rows As Collection, _
     mOutput(headerRow, 3) = "=" & qty
     mOutput(headerRow, 4) = displayUnit
     mOutput(headerRow, 6) = vDecisions(CStr(rows(1)))
-    If rows.Count > 1 Then
-        mOutput(headerRow, 9) = rows.Count & " objekt · öppna (+)"
-        For rowIx = headerRow + 1 To lastDetail
-            mFormula(rowIx, 3) = True
-            mOutput(rowIx, 3) = "=" & FindByID(rawCol, rowIx)
-            mOutput(rowIx, 4) = displayUnit
-            mOutput(rowIx, 6) = vDecisions(CStr(rows(rowIx - headerRow)))
-        Next rowIx
-    End If
+    If rows.Count > 1 Then mOutput(headerRow, 9) = rows.Count & " objekt · öppna (+)"
+    For rowIx = headerRow + 1 To lastDetail
+        mFormula(rowIx, 3) = True
+        mOutput(rowIx, 3) = "=" & FindByID(rawCol, rowIx)
+        mOutput(rowIx, 4) = displayUnit
+        mOutput(rowIx, 6) = vDecisions(CStr(rows(rowIx - headerRow)))
+    Next rowIx
 End Sub
 
 Private Function PhotoNames(ByVal text As String, ByVal re As Object) As Collection
@@ -920,7 +1010,6 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
         nRecords = rows.count
         summaryRow = pos
         CopyTemplateRow outputSheet, pos, 12
-        mFormula(pos, 1) = False: mOutput(pos, 1) = CStr(info(3))
         mFormula(pos, 2) = False: mOutput(pos, 2) = CStr(info(4))
         firstCondition = ReportCondition(mRaw(CLng(rows(1)), 4))
         sameCondition = True
@@ -942,28 +1031,26 @@ Private Sub RenderReport(ByVal outputSheet As Worksheet, ByVal areaFilter As Str
             If Len(areaFilter) > 0 Then mFormula(pos, 11) = False: mOutput(pos, 11) = areaFilter
         End If
         If showImages Then QueuePhoto pos, rows
-        If nRecords > 1 Then
-            startDetail = pos + 1
-            For Each detailsRow In rows
-                rawRow = CLng(detailsRow)
-                pos = pos + 1
-                CopyTemplateRow outputSheet, pos, 14
-                mFormula(pos, 1) = False: mOutput(pos, 1) = "  >> " & S(mRaw(rawRow, 1))
-                mFormula(pos, 2) = False: mOutput(pos, 2) = S(mRaw(rawRow, 2))
-                mFormula(pos, 8) = False: mOutput(pos, 8) = ReportCondition(mRaw(rawRow, 4))
-                mFormula(pos, 9) = False: mOutput(pos, 9) = S(mRaw(rawRow, 5))
-                mFormula(pos, 11) = False: mOutput(pos, 11) = S(mRaw(rawRow, 3))
-                mFormula(pos, 12) = False: mOutput(pos, 12) = mRaw(rawRow, 8)
-                If showImages Then
-                    Set singleRow = New Collection
-                    singleRow.Add rawRow
-                    QueuePhoto pos, singleRow
-                End If
-            Next detailsRow
-            lastDetail = pos
-            outputSheet.rows(startDetail & ":" & lastDetail).Group
-            outputSheet.rows(startDetail & ":" & lastDetail).Hidden = True
-        End If
+        startDetail = pos + 1
+        For Each detailsRow In rows
+            rawRow = CLng(detailsRow)
+            pos = pos + 1
+            CopyTemplateRow outputSheet, pos, 14
+            mFormula(pos, 1) = False: mOutput(pos, 1) = "  >> " & S(mRaw(rawRow, 1))
+            mFormula(pos, 2) = False: mOutput(pos, 2) = S(mRaw(rawRow, 2))
+            mFormula(pos, 8) = False: mOutput(pos, 8) = ReportCondition(mRaw(rawRow, 4))
+            mFormula(pos, 9) = False: mOutput(pos, 9) = S(mRaw(rawRow, 5))
+            mFormula(pos, 11) = False: mOutput(pos, 11) = S(mRaw(rawRow, 3))
+            mFormula(pos, 12) = False: mOutput(pos, 12) = mRaw(rawRow, 8)
+            If showImages Then
+                Set singleRow = New Collection
+                singleRow.Add rawRow
+                QueuePhoto pos, singleRow
+            End If
+        Next detailsRow
+        lastDetail = pos
+        outputSheet.rows(startDetail & ":" & lastDetail).Group
+        outputSheet.rows(startDetail & ":" & lastDetail).Hidden = True
         ' Behåll rubriker/gruppstrukturen statisk men beräkna mängder och detaljer direkt från Rådata.
         LiveReportGroup summaryRow, rows, pos, CStr(info(5))
         pos = pos + 1
@@ -1014,6 +1101,7 @@ Public Sub UppdateraRapporter()
     Application.Calculation = xlCalculationManual
     Application.EnableEvents = False
     EnsureProjectSettings
+    EnsureReportCover
     Dim printMode As Range
     For Each printMode In ThisWorkbook.Worksheets(SHEET_PREF).Range("I25:I26").Cells
         Select Case VNorm(printMode.Value2)
